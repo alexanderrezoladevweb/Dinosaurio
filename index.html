@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Dino Runner</title>
+    <meta name="theme-color" content="#f7f7f7">
+    <link id="dynamic-manifest" rel="manifest" href="">
+    <style>
+        * { box-sizing: border-box; font-family: 'Courier New', Courier, monospace; user-select: none; touch-action: none; }
+        body { margin: 0; background: #f7f7f7; color: #535353; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+
+        .game-wrapper { width: 100%; max-width: 600px; height: 100%; max-height: 400px; display: flex; flex-direction: column; position: relative; background: #f7f7f7; border: 2px solid #dfdfdf; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+
+        /* HUD Superior */
+        .hud { padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 0.9rem; letter-spacing: 1px; }
+        .score-board { display: flex; gap: 15px; }
+
+        /* Lienzo del juego */
+        canvas { display: block; width: 100%; flex: 1; background: #f7f7f7; }
+
+        /* Pantallas (Login / Menú / Game Over) */
+        .screen { position: absolute; inset: 0; background: rgba(247, 247, 247, 0.95); z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+        .screen.hidden { display: none !important; }
+
+        h1 { font-size: 1.8rem; margin: 0 0 10px 0; color: #535353; }
+        p { font-size: 0.9rem; color: #757575; margin-bottom: 20px; line-height: 1.4; }
+
+        input[type="text"] { width: 100%; max-width: 260px; padding: 12px; background: #fff; border: 2px solid #b2b2b2; border-radius: 4px; color: #535353; font-size: 1rem; text-align: center; margin-bottom: 15px; outline: none; }
+        input[type="text"]:focus { border-color: #535353; }
+
+        .btn { width: 100%; max-width: 260px; background: #535353; color: white; border: none; padding: 12px; border-radius: 4px; font-weight: bold; font-size: 0.9rem; cursor: pointer; text-transform: uppercase; transition: 0.1s; margin-top: 5px; }
+        .btn:active { background: #333; transform: scale(0.98); }
+        .btn-secondary { background: transparent; border: 2px solid #b2b2b2; color: #535353; margin-top: 10px; }
+
+        .user-tag { font-size: 0.8rem; color: #757575; margin-bottom: 15px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="game-wrapper">
+        <!-- HUD -->
+        <div class="hud">
+            <span id="hud-user">JUGADOR</span>
+            <div class="score-board">
+                <span>HI: <span id="hud-hi">00000</span></span>
+                <span>SC: <span id="hud-sc">00000</span></span>
+            </div>
+        </div>
+
+        <!-- CANVAS -->
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- PANTALLA 1: INICIO DE SESIÓN -->
+        <div id="screen-login" class="screen">
+            <h1>DINO RUNNER</h1>
+            <p>Introduce tu nombre para registrar tu sesión y guardar tus mejores récords de salto.</p>
+            <input type="text" id="username-input" placeholder="Tu nombre..." maxlength="10">
+            <button class="btn" onclick="handleLogin()">Entrar al juego</button>
+        </div>
+
+        <!-- PANTALLA 2: MENÚ DE INICIO -->
+        <div id="screen-menu" class="screen hidden">
+            <h1>DINO RUNNER</h1>
+            <div class="user-tag" id="menu-user-display"></div>
+            <p>Pulsa la pantalla o la barra espaciadora para saltar los cactus.</p>
+            <button class="btn" onclick="startGame()">JUGAR</button>
+            <button class="btn btn-secondary" onclick="logout()">Cambiar usuario</button>
+        </div>
+
+        <!-- PANTALLA 3: GAME OVER -->
+        <div id="screen-gameover" class="screen hidden">
+            <h1 style="color: #d9534f;">¡GAME OVER!</h1>
+            <p>Puntuación: <strong id="final-score">0</strong></p>
+            <button class="btn" onclick="startGame()">Jugar de nuevo</button>
+            <button class="btn btn-secondary" onclick="returnToMenu()">Menú principal</button>
+        </div>
+    </div>
+
+    <script>
+        /* PWA Automático con icono generado por canvas */
+        function initPWA() {
+            const cvs = document.createElement('canvas');
+            cvs.width = 512; cvs.height = 512;
+            const ctx = cvs.getContext('2d');
+            ctx.fillStyle = '#f7f7f7'; ctx.fillRect(0,0,512,512);
+            ctx.fillStyle = '#535353'; ctx.fillRect(150, 150, 120, 180); // Silueta dino
+            
+            const manifest = {
+                name: "Dino Runner Retro",
+                short_name: "DinoRunner",
+                start_url: "./index.html",
+                display: "standalone",
+                background_color: "#f7f7f7",
+                theme_color: "#f7f7f7",
+                icons: [{ src: cvs.toDataURL('image/png'), sizes: "512x512", type: "image/png" }]
+            };
+            const blob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+            document.getElementById('dynamic-manifest').href = URL.createObjectURL(blob);
+        }
+        initPWA();
+
+        /* Gestión de Base de Datos Local */
+        let db = { currentUser: null, users: {} };
+        if (localStorage.getItem('dino_db')) db = JSON.parse(localStorage.getItem('dino_db'));
+
+        const savedUser = localStorage.getItem('dino_active');
+        if (savedUser && db.users[savedUser]) {
+            db.currentUser = savedUser;
+            showMenu();
+        }
+
+        function handleLogin() {
+            let name = document.getElementById('username-input').value.trim();
+            if (!name) return alert('Escribe un nombre válido.');
+            if (!db.users[name]) db.users[name] = { hi: 0 };
+            db.currentUser = name;
+            localStorage.setItem('dino_active', name);
+            localStorage.setItem('dino_db', JSON.stringify(db));
+            showMenu();
+        }
+
+        function logout() {
+            localStorage.removeItem('dino_active');
+            db.currentUser = null;
+            document.getElementById('screen-menu').classList.add('hidden');
+            document.getElementById('screen-login').classList.remove('hidden');
+        }
+
+        function showMenu() {
+            document.getElementById('screen-login').classList.add('hidden');
+            document.getElementById('screen-gameover').classList.add('hidden');
+            document.getElementById('screen-menu').classList.remove('hidden');
+            document.getElementById('hud-user').innerText = db.currentUser.toUpperCase();
+            document.getElementById('menu-user-display').innerText = `Jugador: ${db.currentUser}`;
+            document.getElementById('hud-hi').innerText = String(db.users[db.currentUser].hi).padStart(5, '0');
+        }
+
+        function returnToMenu() {
+            document.getElementById('screen-gameover').classList.add('hidden');
+            showMenu();
+        }
+
+        /* Motor del Juego (Estilo Dinosaurio de Google) */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let gameState = 'IDLE'; // IDLE, PLAYING, GAMEOVER
+        let score = 0;
+        let speed = 6;
+        let groundY = 0;
+
+        let dino = { x: 40, y: 0, w: 30, h: 40, vy: 0, gravity: 0.8, jumpForce: -12, grounded: false };
+        let obstacles = [];
+        let spawnTimer = 0;
+
+        function resize() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight - 40;
+            groundY = canvas.height - 30;
+            dino.y = groundY - dino.h;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function startGame() {
+            document.getElementById('screen-menu').classList.add('hidden');
+            document.getElementById('screen-gameover').classList.add('hidden');
+            score = 0;
+            speed = 6;
+            obstacles = [];
+            spawnTimer = 0;
+            dino.y = groundY - dino.h;
+            dino.vy = 0;
+            gameState = 'PLAYING';
+        }
+
+        function jump() {
+            if (gameState === 'PLAYING' && dino.grounded) {
+                dino.vy = dino.jumpForce;
+                dino.grounded = false;
+            }
+        }
+
+        // Controles de salto
+        window.addEventListener('keydown', e => {
+            if (e.code === 'Space' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                jump();
+            }
+        });
+        canvas.addEventListener('touchstart', e => {
+            e.preventDefault();
+            jump();
+        }, {passive: false});
+        canvas.addEventListener('click', () => jump());
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            score += 0.15;
+            speed += 0.001; // Aumenta dificultad poco a poco
+            document.getElementById('hud-sc').innerText = String(Math.floor(score)).padStart(5, '0');
+
+            // Gravedad del dino
+            dino.vy += dino.gravity;
+            dino.y += dino.vy;
+
+            if (dino.y >= groundY - dino.h) {
+                dino.y = groundY - dino.h;
+                dino.vy = 0;
+                dino.grounded = true;
+            }
+
+            // Generar cactus
+            spawnTimer++;
+            if (spawnTimer > Math.max(40, 100 - Math.floor(speed * 2))) {
+                spawnTimer = 0;
+                let h = Math.random() * 20 + 30;
+                obstacles.push({ x: canvas.width, y: groundY - h, w: 20, h: h });
+            }
+
+            // Mover obstáculos
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                obstacles[i].x -= speed;
+
+                // Colisión (Caja de impacto simple)
+                if (
+                    dino.x < obstacles[i].x + obstacles[i].w &&
+                    dino.x + dino.w > obstacles[i].x &&
+                    dino.y < obstacles[i].y + obstacles[i].h &&
+                    dino.y + dino.h > obstacles[i].y
+                ) {
+                    gameOver();
+                }
+
+                // Borrar si sale de pantalla
+                if (obstacles[i].x + obstacles[i].w < 0) {
+                    obstacles.splice(i, 1);
+                }
+            }
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            let finalInt = Math.floor(score);
+            document.getElementById('final-score').innerText = finalInt;
+
+            let currentHi = db.users[db.currentUser].hi;
+            if (finalInt > currentHi) {
+                db.users[db.currentUser].hi = finalInt;
+                localStorage.setItem('dino_db', JSON.stringify(db));
+                document.getElementById('hud-hi').innerText = String(finalInt).padStart(5, '0');
+            }
+            document.getElementById('screen-gameover').classList.remove('hidden');
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Suelo
+            ctx.strokeStyle = '#535353';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, groundY);
+            ctx.lineTo(canvas.width, groundY);
+            ctx.stroke();
+
+            // Dibujar Dinosaurio (Estilo pixel minimalista)
+            ctx.fillStyle = '#535353';
+            ctx.fillRect(dino.x, dino.y, dino.w, dino.h);
+
+            // Dibujar Cactus
+            obstacles.forEach(obs => {
+                ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+            });
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
